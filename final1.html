@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yin Yang</title>
+    <style>
+        @font-face {
+            font-family: 'iCiel Grandma';
+            src: url('iCiel Grandma.ttf') format('truetype');
+            font-weight: normal;
+            font-style: normal;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            position: relative;
+            min-height: 100vh;
+        }
+
+        #background {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(ellipse at center, #1a1a2e 0%, #0f0f1e 100%);
+            z-index: 0;
+        }
+
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        #status {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ff88;
+            font-family: 'iCiel Grandma', 'Segoe UI', 'Arial', sans-serif;
+            font-size: 16px;
+            font-weight: 500;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            border-radius: 8px;
+            pointer-events: none;
+            border: 1px solid #333;
+            z-index: 2;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+
+<body>
+    <div id="background"></div>
+    <div id="status">Đang khởi động...</div>
+    <video id="input_video" style="display:none"></video>
+    <canvas id="canvas"></canvas>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- CÀI ĐẶT TRẠNG THÁI ---
+        let targetFold = 0;   // 0: Phẳng, 1: Vuông góc (90 độ)
+        let isSpinning = false; // Có quay hay không
+        let spinSpeed = 0;    // Tốc độ hiện tại
+
+        const statusDiv = document.getElementById('status');
+
+        // 1. SETUP THREEJS
+        const renderer = new THREE.WebGLRenderer({
+            canvas: document.querySelector('#canvas'),
+            antialias: true,
+            alpha: true // Làm canvas trong suốt
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x000000, 0); // Nền trong suốt
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.2;
+
+        // Vô hiệu hóa clear color để giữ background
+        renderer.autoClear = false;
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 0, 24);
+
+        // --- TẠO NỀN SAO ---
+        const starCount = 2000;
+        const starGeometry = new THREE.BufferGeometry();
+        const starPositions = new Float32Array(starCount * 3);
+        const starColors = new Float32Array(starCount * 3);
+
+        for (let i = 0; i < starCount * 3; i += 3) {
+            starPositions[i] = (Math.random() - 0.5) * 200; // X
+            starPositions[i + 1] = (Math.random() - 0.5) * 200; // Y
+            starPositions[i + 2] = (Math.random() - 0.5) * 200; // Z
+
+            // Màu sao (trắng với các sắc thái khác nhau)
+            const brightness = Math.random() * 0.5 + 0.5;
+            starColors[i] = brightness;
+            starColors[i + 1] = brightness;
+            starColors[i + 2] = brightness;
+        }
+
+        starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+        starGeometry.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+
+        const starMaterial = new THREE.PointsMaterial({
+            size: 0.3,
+            vertexColors: true,
+            sizeAttenuation: true
+        });
+
+        const stars = new THREE.Points(starGeometry, starMaterial);
+        scene.add(stars);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 2.0, 0.8, 0.2);
+        composer.addPass(bloomPass);
+
+        // 2. TẠO VẬT THỂ
+        const textureLoader = new THREE.TextureLoader();
+
+        const sunTexture = textureLoader.load('sun.jpg', (texture) => {
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.needsUpdate = true;
+        });
+        const moonTexture = textureLoader.load('moon.jpg', (texture) => {
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.needsUpdate = true;
+        });
+
+        const matYang = new THREE.MeshStandardMaterial({
+            map: sunTexture,
+            bumpMap: sunTexture,
+            bumpScale: 0.3,
+            displacementMap: sunTexture,
+            displacementScale: 0.05,
+            side: THREE.DoubleSide,
+            emissive: 0xff4400,
+            emissiveIntensity: 0.002,
+            roughness: 0.8,
+            metalness: 0.1,
+            flatShading: false
+        });
+        const matYin = new THREE.MeshStandardMaterial({
+            map: moonTexture,
+            bumpMap: moonTexture,
+            bumpScale: 0.3,
+            displacementMap: moonTexture,
+            displacementScale: 0.05,
+            side: THREE.DoubleSide,
+            emissive: 0x4466aa,
+            emissiveIntensity: 0.0005,
+            roughness: 0.9,
+            metalness: 0.05,
+            flatShading: false
+        });
+        const matYangPearl = new THREE.MeshStandardMaterial({
+            map: sunTexture,
+            emissive: 0xff4400,
+            emissiveIntensity: 0.03,
+            roughness: 0.8,
+            metalness: 0.1
+        });
+        const matYinPearl = new THREE.MeshStandardMaterial({
+            map: moonTexture,
+            emissive: 0x4466ff,
+            emissiveIntensity: 0.01,
+            roughness: 0.9,
+            metalness: 0.05
+        });
+        const matYangSide = new THREE.MeshStandardMaterial({
+            color: 0xff8844,
+            side: THREE.DoubleSide,
+            emissive: 0xff4400,
+            emissiveIntensity: 0.15,
+            roughness: 0.7,
+            metalness: 0.05
+        });
+        const matYinSide = new THREE.MeshStandardMaterial({
+            color: 0x444466,
+            side: THREE.DoubleSide,
+            emissive: 0x111122,
+            emissiveIntensity: 0.02,
+            roughness: 0.8,
+            metalness: 0.02
+        });
+
+        const shape = new THREE.Shape();
+        const R = 4.5;
+        shape.absarc(0, 0, R, -Math.PI / 2, Math.PI / 2, false);
+        shape.absarc(0, R / 2, R / 2, Math.PI / 2, -Math.PI / 2, true);
+        shape.absarc(0, -R / 2, R / 2, Math.PI / 2, -Math.PI / 2, false);
+        const hole = new THREE.Path(); hole.absarc(0, -R / 2, R * 0.25, 0, Math.PI * 2, true);
+        shape.holes.push(hole);
+
+        const geo = new THREE.ExtrudeGeometry(shape, {
+            depth: 0.8,
+            bevelEnabled: false,
+            curveSegments: 128,
+            steps: 2,
+            UVGenerator: {
+                generateTopUV: function (geometry, vertices, indexA, indexB, indexC) {
+                    const a_x = vertices[indexA * 3];
+                    const a_y = vertices[indexA * 3 + 1];
+                    const b_x = vertices[indexB * 3];
+                    const b_y = vertices[indexB * 3 + 1];
+                    const c_x = vertices[indexC * 3];
+                    const c_y = vertices[indexC * 3 + 1];
+                    return [
+                        new THREE.Vector2((a_x + R) / (R * 2), (a_y + R) / (R * 2)),
+                        new THREE.Vector2((b_x + R) / (R * 2), (b_y + R) / (R * 2)),
+                        new THREE.Vector2((c_x + R) / (R * 2), (c_y + R) / (R * 2))
+                    ];
+                },
+                generateSideWallUV: function (geometry, vertices, indexA, indexB, indexC, indexD) {
+                    return [
+                        new THREE.Vector2(0, 0),
+                        new THREE.Vector2(1, 0),
+                        new THREE.Vector2(1, 1),
+                        new THREE.Vector2(0, 1)
+                    ];
+                }
+            }
+        });
+        geo.translate(0, 0, -0.4);
+
+        const pearlGeo = new THREE.SphereGeometry(R * 0.22, 32, 32);
+
+        // --- CẤU TRÚC ---
+        const mainGroup = new THREE.Group();
+
+        // Nửa Dương (Yang - Trắng/Đỏ)
+        const yangPart = new THREE.Group();
+        const yangMesh = new THREE.Mesh(geo, matYang);
+        yangMesh.rotation.z = Math.PI;
+        const sunPearl = new THREE.Mesh(pearlGeo, matYangPearl);
+        sunPearl.position.set(0, -R / 2, 0);
+        yangPart.add(yangMesh, sunPearl);
+
+        // Nửa Âm (Yin - Đen)
+        const yinPart = new THREE.Group();
+        const yinMesh = new THREE.Mesh(geo, matYin);
+        const moonPearl = new THREE.Mesh(pearlGeo, matYinPearl);
+        moonPearl.position.set(0, R / 2, 0);
+        yinPart.add(yinMesh, moonPearl);
+
+        mainGroup.add(yangPart);
+        mainGroup.add(yinPart);
+
+        // --- TẠO BÁT QUÁI (8 TRIGRAMS) ---
+        const baguaGroup = new THREE.Group();
+        const radius = 8.5;  // gần lại chút
+        const barWidth = 3;   // bé hơn
+        const barHeight = 0.35; // mỏng hơn
+        const barDepth = 0.3;   // bé hơn
+        const lineSpacing = 0.8; // khoảng cách
+
+        // Material cho các quẻ
+        const solidLineMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            emissive: 0xffffdd,
+            emissiveIntensity: 0.02,
+            roughness: 0.5,
+            metalness: 0.2
+        });
+
+        const brokenLineMat = new THREE.MeshStandardMaterial({
+            color: 0xdddddd,
+            emissive: 0xffffdd,
+            emissiveIntensity: 0.015,
+            roughness: 0.55,
+            metalness: 0.15
+        });
+
+        // Material tối hơn cho vòng Bát Quái thứ 2
+        const solidLineMat2 = new THREE.MeshStandardMaterial({
+            color: 0xdddddd,
+            emissive: 0xcccccc,
+            emissiveIntensity: 0.015,
+            roughness: 0.6,
+            metalness: 0.15
+        });
+
+        const brokenLineMat2 = new THREE.MeshStandardMaterial({
+            color: 0xcccccc,
+            emissive: 0xbbbbbb,
+            emissiveIntensity: 0.012,
+            roughness: 0.65,
+            metalness: 0.1
+        });
+
+        // Hàm tạo một quẻ (trigram)
+        function createTrigram(pattern, angle, name, useDarkerMaterial = false) {
+            const trigramGroup = new THREE.Group();
+
+            const solidMat = useDarkerMaterial ? solidLineMat2 : solidLineMat;
+            const brokenMat = useDarkerMaterial ? brokenLineMat2 : brokenLineMat;
+
+            // pattern: mảng 3 phần tử, true = liền (━), false = đứt (⚋)
+            // Vạch trong cùng (i=0) dài nhất, giảm dần ra ngoài
+            for (let i = 0; i < 3; i++) {
+                const widthScale = 1 - i * 0.15; // i=0: 1.0x, i=1: 0.85x, i=2: 0.7x
+                const currentWidth = barWidth * widthScale;
+
+                if (pattern[i]) {
+                    // Vạch liền
+                    const lineGeo = new THREE.BoxGeometry(currentWidth, barHeight, barDepth);
+                    const line = new THREE.Mesh(lineGeo, solidMat);
+                    line.position.y = (i - 1) * lineSpacing;
+                    trigramGroup.add(line);
+                } else {
+                    // Vạch đứt (2 nửa)
+                    const halfWidth = (currentWidth - 0.25) / 2;
+                    const lineGeo = new THREE.BoxGeometry(halfWidth, barHeight, barDepth);
+
+                    const leftLine = new THREE.Mesh(lineGeo, brokenMat);
+                    leftLine.position.set(-halfWidth / 2 - 0.125, (i - 1) * lineSpacing, 0);
+                    trigramGroup.add(leftLine);
+
+                    const rightLine = new THREE.Mesh(lineGeo, brokenMat);
+                    rightLine.position.set(halfWidth / 2 + 0.125, (i - 1) * lineSpacing, 0);
+                    trigramGroup.add(rightLine);
+                }
+            }
+
+            // Đặt vị trí theo góc
+            const x = Math.cos(angle) * radius;
+            const y = Math.sin(angle) * radius;
+            trigramGroup.position.set(x, y, 0);
+
+            // Xoay quẻ hướng về tâm
+            trigramGroup.rotation.z = angle + Math.PI / 2;
+
+            return trigramGroup;
+        }
+
+        // Tạo 8 quẻ theo thứ tự Hậu Thiên Bát Quái (12h → thuận kim đồng hồ)
+        const trigrams = [
+            { name: 'Khảm', pattern: [false, true, false], angle: Math.PI / 2 },       // ☵ Bắc (12h)
+            { name: 'Cấn', pattern: [true, false, false], angle: Math.PI / 4 },        // ☶ Đông Bắc (1:30h)
+            { name: 'Chấn', pattern: [false, false, true], angle: 0 },                 // ☳ Đông (3h)
+            { name: 'Tốn', pattern: [true, true, false], angle: -Math.PI / 4 },        // ☴ Đông Nam (4:30h)
+            { name: 'Ly', pattern: [true, false, true], angle: -Math.PI / 2 },         // ☲ Nam (6h)
+            { name: 'Khôn', pattern: [false, false, false], angle: -3 * Math.PI / 4 }, // ☷ Tây Nam (7:30h)
+            { name: 'Đoài', pattern: [false, true, true], angle: Math.PI },            // ☱ Tây (9h)
+            { name: 'Càn', pattern: [true, true, true], angle: 3 * Math.PI / 4 }       // ☰ Tây Bắc (10:30h)
+        ];
+
+        trigrams.forEach(t => {
+            const trigram = createTrigram(t.pattern, t.angle, t.name);
+            baguaGroup.add(trigram);
+        });
+
+        baguaGroup.position.z = 0.8; // Đẩy ra phía trước một chút
+        yangPart.add(baguaGroup); // Gắn vào nửa Yang
+
+        // Tạo vòng Bát Quái thứ 2 (gắn vào nửa Yin)
+        const baguaGroup2 = new THREE.Group();
+        trigrams.forEach(t => {
+            const trigram = createTrigram(t.pattern, t.angle, t.name, true); // sử dụng material tối hơn
+            baguaGroup2.add(trigram);
+        });
+        baguaGroup2.position.z = 0.8; // Bắt đầu cùng vị trí với vòng 1 (trùng nhau)
+        yinPart.add(baguaGroup2); // Gắn vào nửa Yin
+
+        mainGroup.rotation.z = Math.PI / 2;
+        scene.add(mainGroup);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.8)); // Tăng ánh sáng môi trường
+        const dl1 = new THREE.DirectionalLight(0xffffff, 0.4);
+        dl1.position.set(0, 0, 10); // Ánh sáng từ phía trước
+        scene.add(dl1);
+
+        const dl2 = new THREE.DirectionalLight(0xffffff, 0.4);
+        dl2.position.set(0, 0, -10); // Ánh sáng từ phía sau
+        scene.add(dl2);
+
+        // 3. LOGIC CHUYỂN ĐỘNG
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Clear chỉ depth buffer, không clear color để giữ background
+            renderer.clearDepth();
+
+            const targetAngle = targetFold * (Math.PI / 2);
+            yinPart.rotation.y += (targetAngle - yinPart.rotation.y) * 0.1;
+
+            // Di chuyển vòng Bát Quái thứ 2 dựa trên targetFold
+            // Khi phẳng (targetFold = 0): z = 0.8 (trùng với vòng 1)
+            // Khi vuông góc (targetFold = 1): z = -0.8 (tách ra)
+            const targetZ = 0.8 - targetFold * 1.6; // 0.8 -> -0.8
+            baguaGroup2.position.z += (targetZ - baguaGroup2.position.z) * 0.1;
+
+            if (isSpinning) {
+                spinSpeed += (0.1 - spinSpeed) * 0.05;
+            } else {
+                spinSpeed += (0 - spinSpeed) * 0.1;
+
+                if (spinSpeed < 0.005) {
+                    yangPart.rotation.z += (0 - yangPart.rotation.z % (Math.PI * 2)) * 0.1;
+                    yinPart.rotation.z += (0 - yinPart.rotation.z % (Math.PI * 2)) * 0.1;
+                    spinSpeed = 0;
+                }
+            }
+
+            if (spinSpeed > 0) {
+                yangPart.rotation.z -= spinSpeed;
+                yinPart.rotation.z -= spinSpeed;
+            }
+
+            // Đồng bộ 2 vòng Bát Quái (quay cùng tốc độ và chiều)
+            if (!isSpinning) {
+                mainGroup.rotation.z -= 0.002;
+                baguaGroup.rotation.z -= 0.001;
+                baguaGroup2.rotation.z -= 0.001; // Đồng bộ với baguaGroup
+                stars.rotation.x += 0.00001; // Sao quay rất chậm
+                stars.rotation.y += 0.00002;
+            } else {
+                // Khi spinning, Bát Quái quay nhanh theo
+                baguaGroup.rotation.z -= 0.05;
+                baguaGroup2.rotation.z -= 0.05; // Đồng bộ với baguaGroup
+            }
+
+            controls.update();
+            composer.render();
+        }
+        animate();
+
+        window.onresize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        };
+
+        // 4. XỬ LÝ CAMERA
+        const video = document.getElementById('input_video');
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+
+                const iOpen = lm[8].y < lm[6].y;
+                const mOpen = lm[12].y < lm[10].y;
+                const rOpen = lm[16].y < lm[14].y;
+
+                if (iOpen && mOpen && !rOpen) {
+                    statusDiv.innerText = "✌️ 2 NGÓN: CON QUAY HỒI CHUYỂN";
+                    statusDiv.style.color = "#ff00ff";
+                    targetFold = 1;
+                    isSpinning = true;
+                } else if (iOpen && mOpen && rOpen) {
+                    statusDiv.innerText = "🖐️ XÒE TAY: PHẲNG + DỪNG";
+                    statusDiv.style.color = "#00ff88";
+                    targetFold = 0;
+                    isSpinning = false;
+                } else {
+                    statusDiv.innerText = "✊ NẮM: VUÔNG GÓC + DỪNG";
+                    statusDiv.style.color = "#ffaa00";
+                    targetFold = 1;
+                    isSpinning = false;
+                }
+
+            } else {
+                statusDiv.innerText = "Đưa tay lên trước Camera...";
+                statusDiv.style.color = "#ccc";
+            }
+        }
+
+        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+        hands.onResults(onResults);
+
+        const cam = new Camera(video, {
+            onFrame: async () => await hands.send({ image: video }),
+            width: 640, height: 480
+        });
+        cam.start();
+    </script>
+</body>
+
+</html>
